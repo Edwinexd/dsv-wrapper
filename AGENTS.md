@@ -13,6 +13,7 @@
 - **NEW: Mail client added** - Send and read emails via SU webmail (mail.su.se)
 - **NEW: Play client added** - Access DSVPlay presentations, transcripts, and courses
 - **NEW: Daisy course/medverkande API** - Iterate course offerings per semester, fetch details, list participants
+- **NEW: iExam client + Daisy exam transfers** - iExam (Moodle) quiz reports, Daisy sittings and scanned-exams PDF; guarded Daisy writes
 
 ## Architecture Changes (2025-11-24)
 
@@ -191,6 +192,28 @@
     run") catch the parent class; callers needing the captions-pending case
     specifically still catch `TranscriptNotReadyError`.
 - All play tests passing (12 unit + 8 integration)
+
+### iExam client + Daisy exam transfers (New - 2026-12-08)
+- **`IExamClient` / `AsyncIExamClient`** (`dsv_wrapper/iexam.py`, service `"iexam"`,
+  `https://iexam.dsv.su.se`, same SU IdP): `get_course_quizzes(course_id)` and
+  `download_quiz_report(cmid, mode="overview"|"responses", fmt="excel")`. The
+  download reads the report page's GET download form (with `sesskey`) and returns
+  the file iExam names, identical to the UI's download. GET-only by design.
+- **Daisy** (`get_exam_sittings(momenttillf_id)`): parses the staff *Examination*
+  tab (`momentNav.jspa?akt=exa` → `listaExamtillf.jspa`); each `h3` section is a
+  sitting (`ExamSitting`: `examtillf_id`, `title`, `examination` = the `h2`,
+  `iexam_course_id` from its iExam link). `download_scanned_exams` GETs
+  `skannadeTentor.jspa` (PDF, rebuilt by Daisy on every request).
+- **Guarded writes**: `import_grades` (`POST importeraBetyg.jspa`, multipart:
+  `examtillfID`, `momenttillfID`, `file`, `kolumnInnehall` ∈ PERSONID/
+  PERSONNUMMER/ANONYMKOD/ANVANDARNAMN, `importMode` ∈ LAGG_TILL/ERSATT/
+  ERSATT_OCH_TOM; already reported grades never change) and
+  `upload_graded_exams` (`POST laddaUppBetygsattaTentor.jspa`: `file`,
+  `examtillfID`, `momenttillfID`). Both raise `ValueError` before any request
+  unless `confirm=True`. **Never call them in tests or exploration**; they are
+  covered only by `tests/test_exam_transfer.py` against `httpx.MockTransport`.
+- Async Daisy clients use `follow_redirects=False`; the new GETs pass
+  `follow_redirects=True` per request.
 
 ### Daisy Course / Medverkande API (New - 2026-05-19)
 - **Iterate course offerings ("moment") in Daisy** with rich models for course

@@ -12,7 +12,9 @@ from .cache_backend import CacheBackend, NullCache
 
 logger = logging.getLogger(__name__)
 
-ServiceType = Literal["daisy_staff", "daisy_student", "handledning", "actlab", "clickmap", "play"]
+ServiceType = Literal[
+    "daisy_staff", "daisy_student", "handledning", "actlab", "clickmap", "play", "iexam"
+]
 
 
 class ShibbolethAuth:
@@ -158,6 +160,8 @@ class ShibbolethAuth:
             return "https://clickmap.dsv.su.se/api/"
         elif service == "play":
             return "https://play.dsv.su.se"
+        elif service == "iexam":
+            return "https://iexam.dsv.su.se/my/"
         else:
             raise ValueError(f"Unknown service type: {service}")
 

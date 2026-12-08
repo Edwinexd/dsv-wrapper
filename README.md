@@ -16,6 +16,7 @@ For questions or concerns regarding this project, please contact: edwinsu@dsv.su
 - **Clickmap Integration**: DSV office/workspace placement lookup
 - **Mail Integration**: Send and read emails via SU webmail (mail.su.se)
 - **Play Integration**: List DSVPlay courses/presentations, fetch transcripts, enumerate and download mp4 tracks
+- **iExam & Daisy exam transfers**: List a course's exam sittings (Daisy ↔ iExam), download iExam quiz reports and Daisy's scanned-exams PDF; Daisy grade import / graded-PDF upload are guarded writes (`confirm=True` required)
 - **Sync & Async**: Both synchronous and asynchronous APIs
 - **Type Safe**: Pydantic models for all data structures
 - **Python 3.12+**: Modern Python with latest features
@@ -323,6 +324,29 @@ client = DSVClient(
     cache_ttl=172800  # 48 hours in seconds
 )
 ```
+
+#### iExam & Daisy exam transfers
+
+```python
+from dsv_wrapper import DaisyClient, IExamClient
+
+with DaisyClient() as daisy:
+    # Sittings of a course offering (momenttillfID), each with its iExam course
+    for s in daisy.get_exam_sittings(7689):
+        print(s.examtillf_id, s.title, s.iexam_course_id)
+    # The sitting's scanned exams (cover pages included); built on every request
+    scan = daisy.download_scanned_exams(examtillf_id=24481, momenttillf_id=7689)
+
+with IExamClient() as iexam:  # read-only: GET requests only
+    quiz = iexam.get_course_quizzes(477)[0]
+    grades = iexam.download_quiz_report(quiz.cmid, "overview")      # Excel, as the UI's download
+    responses = iexam.download_quiz_report(quiz.cmid, "responses")
+```
+
+`DaisyClient.import_grades(...)` (Excel import: `id_column`, `mode`
+`LAGG_TILL`/`ERSATT`/`ERSATT_OCH_TOM`) and `upload_graded_exams(...)` change
+official records. Both raise `ValueError` without sending anything unless called
+with `confirm=True`; verify the result in Daisy afterwards.
 
 ### Service Types
 

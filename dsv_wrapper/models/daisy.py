@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 from datetime import date, datetime, time
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -794,3 +795,48 @@ class Staff(BaseModel):
             if current in (None, "", [], ()):
                 object.__setattr__(self, field, new)
         return full.usernames
+
+
+GradeIdColumn = Literal["PERSONID", "PERSONNUMMER", "ANONYMKOD", "ANVANDARNAMN"]
+"""What the first column of a Daisy grade-import sheet holds."""
+
+GradeImportMode = Literal["LAGG_TILL", "ERSATT", "ERSATT_OCH_TOM"]
+"""Daisy grade-import behaviour: add only (``LAGG_TILL``), replace
+(``ERSATT``), or replace and clear (``ERSATT_OCH_TOM``). Students missing from
+the sheet are never affected, and already reported grades never change."""
+
+
+class ExamSitting(BaseModel):
+    """One examination sitting (*examinationstillfälle*) of a course offering.
+
+    Sourced from the staff *Examination* tab of a course offering. Sittings run
+    on iExam link to their iExam course.
+    """
+
+    examtillf_id: int = Field(description="Daisy examination-sitting id (examtillfID)")
+    momenttillf_id: int = Field(description="Daisy course-offering id (momenttillfID)")
+    examination: str = Field(
+        default="", description="Examination component, e.g. 'Tentamen, 4 hp (Salsskrivning)'"
+    )
+    title: str = Field(default="", description="Sitting heading, e.g. 'Omtenta, 2026-12-07 09-12'")
+    iexam_course_id: int | None = Field(
+        default=None, description="iExam (Moodle) course id of the sitting, if linked"
+    )
+
+    model_config = {"frozen": True}
+
+
+class DaisyFile(BaseModel):
+    """A file downloaded from Daisy."""
+
+    filename: str
+    content: bytes
+
+
+class DaisySubmission(BaseModel):
+    """Outcome of a write submitted to Daisy: the HTTP status and final URL of
+    Daisy's response page. Daisy reports success in that page, so callers should
+    verify the effect in Daisy."""
+
+    status_code: int
+    url: str

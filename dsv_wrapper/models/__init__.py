@@ -30,6 +30,11 @@ from .daisy import (
     CourseResponsibility,
     CourseStaff,
     DaisyCourse,
+    DaisyFile,
+    DaisySubmission,
+    ExamSitting,
+    GradeIdColumn,
+    GradeImportMode,
     InstitutionID,
     Room,
     RoomActivity,
@@ -45,6 +50,9 @@ from .daisy import (
 
 # Handledning models
 from .handledning import HandledningSession, QueueEntry, QueueStatus
+
+# iExam models
+from .iexam import IExamQuiz, QuizReport, QuizReportFormat, QuizReportMode
 
 # Mail models
 from .mail import (
@@ -96,6 +104,11 @@ __all__ = [
     "DaisyCourse",
     "CourseStaff",
     "CourseExam",
+    "ExamSitting",
+    "DaisyFile",
+    "DaisySubmission",
+    "GradeIdColumn",
+    "GradeImportMode",
     "SyllabusCourse",
     # Syllabus archive models
     "SyllabusArchiveEntry",
@@ -103,6 +116,11 @@ __all__ = [
     "SyllabusLink",
     "LiteratureList",
     "CourseResponsibility",
+    # iExam models
+    "IExamQuiz",
+    "QuizReport",
+    "QuizReportFormat",
+    "QuizReportMode",
     # Handledning models
     "QueueStatus",
     "QueueEntry",

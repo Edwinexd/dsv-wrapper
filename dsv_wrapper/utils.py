@@ -23,6 +23,7 @@ DSV_SSO_TARGETS = {
     "actlab": "https://www2.dsv.su.se/act-lab/admin/",
     "clickmap": "https://clickmap.dsv.su.se/api/login?return=/",
     "play": "https://play.dsv.su.se",
+    "iexam": "https://iexam.dsv.su.se/login/index.php",
 }
 
 # DSV system base URLs - for making API requests
@@ -34,6 +35,7 @@ DSV_URLS = {
     "actlab": "https://www2.dsv.su.se/act-lab/admin/",
     "clickmap": "https://clickmap.dsv.su.se",
     "play": "https://play.dsv.su.se",
+    "iexam": "https://iexam.dsv.su.se",
     "shibboleth_login": "https://login.su.se/idp/profile/SAML2/Redirect/SSO",
 }
 

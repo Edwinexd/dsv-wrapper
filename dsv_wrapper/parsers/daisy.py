@@ -3,7 +3,7 @@
 import logging
 import re
 from datetime import date, datetime
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from bs4 import NavigableString
 
@@ -13,6 +13,7 @@ from ..models import (
     CourseResponsibility,
     CourseStaff,
     DaisyCourse,
+    ExamSitting,
     RoomActivity,
     RoomCategory,
     RoomTime,
@@ -1081,3 +1082,54 @@ def parse_course_participants(html: str, base_url: str) -> list[CourseStaff]:
     for kind, key in order:
         out.append(by_pid[key] if kind == "pid" else by_name[key])
     return out
+
+
+_IEXAM_COURSE_RE = re.compile(r"iexam\.dsv\.su\.se/course/view\.php\?id=(\d+)")
+
+
+def parse_exam_sittings(html: str, momenttillf_id: int) -> list[ExamSitting]:
+    """Parse the staff *Examination* tab (``listaExamtillf.jspa``) of a course.
+
+    Each sitting is an ``h3`` section (e.g. *Omtenta, 2026-12-07 09-12*) under
+    an ``h2`` examination component; its action links carry ``examtillfID`` and
+    an iExam sitting links its Moodle course. Components without a dated sitting
+    (e.g. assignments) yield one sitting titled by the component alone.
+
+    Raises:
+        ParseError: If the page is not a course examination listing.
+    """
+    soup = parse_html(html)
+    if not soup.find("h2"):
+        raise ParseError("Daisy did not return a course examination page")
+    h2 = h3 = ""
+    order: list[int] = []
+    section_of: dict[int, tuple[str, str]] = {}
+    iexam_of: dict[tuple[str, str], int] = {}
+    for el in soup.find_all(["h2", "h3", "a"]):
+        if el.name == "h2":
+            h2, h3 = extract_text(el), ""
+            continue
+        if el.name == "h3":
+            h3 = extract_text(el)
+            continue
+        href = el.get("href") or ""
+        m = _IEXAM_COURSE_RE.search(href)
+        if m:
+            iexam_of.setdefault((h2, h3), int(m.group(1)))
+            continue
+        ids = parse_qs(urlparse(href).query).get("examtillfID")
+        if ids and ids[0].isdigit():
+            eid = int(ids[0])
+            if eid not in section_of:
+                section_of[eid] = (h2, h3)
+                order.append(eid)
+    return [
+        ExamSitting(
+            examtillf_id=eid,
+            momenttillf_id=int(momenttillf_id),
+            examination=section_of[eid][0],
+            title=section_of[eid][1],
+            iexam_course_id=iexam_of.get(section_of[eid]),
+        )
+        for eid in order
+    ]

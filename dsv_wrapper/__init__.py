@@ -32,6 +32,7 @@ from .exceptions import (
     ValidationError,
 )
 from .handledning import AsyncHandledningClient, HandledningClient
+from .iexam import AsyncIExamClient, IExamClient
 from .mail import AsyncMailClient, MailClient
 
 # Models
@@ -44,9 +45,13 @@ from .models import (
     CourseResponsibility,
     CourseStaff,
     DaisyCourse,
+    DaisyFile,
+    DaisySubmission,
     EmailAddress,
     EmailMessage,
+    ExamSitting,
     HandledningSession,
+    IExamQuiz,
     Importance,
     InstitutionID,
     MailFolder,
@@ -56,6 +61,7 @@ from .models import (
     Presenter,
     QueueEntry,
     QueueStatus,
+    QuizReport,
     Room,
     RoomActivity,
     RoomCategory,
@@ -99,6 +105,13 @@ from .utils import (
 )
 
 __all__ = [
+    "IExamClient",
+    "AsyncIExamClient",
+    "IExamQuiz",
+    "QuizReport",
+    "ExamSitting",
+    "DaisyFile",
+    "DaisySubmission",
     # Version
     "__version__",
     # Main clients

@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 from datetime import date, time
+from urllib.parse import unquote
 
 import httpx
 
@@ -19,6 +20,11 @@ from .models import (
     CourseExam,
     CourseStaff,
     DaisyCourse,
+    DaisyFile,
+    DaisySubmission,
+    ExamSitting,
+    GradeIdColumn,
+    GradeImportMode,
     InstitutionID,
     RoomActivity,
     RoomCategory,
@@ -84,6 +90,48 @@ def _build_course_search_form(
     if query_page > 0:
         form["querypage"] = str(query_page)
     return form
+
+
+_EXAM_PATH = "/anstalld/moment/exam"
+_GRADE_ID_COLUMNS = ("PERSONID", "PERSONNUMMER", "ANONYMKOD", "ANVANDARNAMN")
+_GRADE_IMPORT_MODES = ("LAGG_TILL", "ERSATT", "ERSATT_OCH_TOM")
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _require_confirm(confirm: bool, action: str) -> None:
+    """Writes to Daisy change official records; refuse unless explicitly confirmed."""
+    if confirm is not True:
+        raise ValueError(f"Refusing to {action} in Daisy without confirm=True")
+
+
+def _grade_import_form(
+    examtillf_id: int, momenttillf_id: int, id_column: str, mode: str
+) -> dict[str, str]:
+    if id_column not in _GRADE_ID_COLUMNS:
+        raise ValueError(f"id_column must be one of {_GRADE_ID_COLUMNS}")
+    if mode not in _GRADE_IMPORT_MODES:
+        raise ValueError(f"mode must be one of {_GRADE_IMPORT_MODES}")
+    return {
+        "examtillfID": str(examtillf_id),
+        "momenttillfID": str(momenttillf_id),
+        "kolumnInnehall": id_column,
+        "importMode": mode,
+    }
+
+
+def _pdf_file(response: httpx.Response, examtillf_id: int) -> DaisyFile:
+    response.raise_for_status()
+    if not response.headers.get("content-type", "").startswith("application/pdf"):
+        raise ParseError("Daisy did not return the scanned exams PDF")
+    cd = response.headers.get("content-disposition", "")
+    m = re.search(r"filename\*=(?:UTF-8'')?([^;]+)", cd, re.I)
+    name = unquote(m.group(1).strip().strip('"')) if m else f"scanned-exams-{examtillf_id}.pdf"
+    return DaisyFile(filename=name, content=response.content)
+
+
+def _submission(response: httpx.Response) -> DaisySubmission:
+    response.raise_for_status()
+    return DaisySubmission(status_code=response.status_code, url=str(response.url))
 
 
 class DaisyClient(BaseClient):
@@ -650,6 +698,90 @@ class DaisyClient(BaseClient):
         html = self._get_course_page("momentinfo.Momentinfo", momenttillf_id, language)
         return daisy_parsers.parse_course_participants(html, self.base_url)
 
+    def get_exam_sittings(self, momenttillf_id: str | int) -> list[ExamSitting]:
+        """Examination sittings of a course offering, with their iExam course.
+
+        Reads the staff *Examination* tab (requires a staff login with access
+        to the course).
+        """
+        self._ensure_authenticated()
+        r = self._client.get(
+            f"{self.base_url}/anstalld/moment/momentNav.jspa",
+            params={"momenttillfID": str(momenttillf_id), "akt": "exa"},
+            timeout=30,
+            follow_redirects=True,
+        )
+        r.raise_for_status()
+        return daisy_parsers.parse_exam_sittings(r.text, int(momenttillf_id))
+
+    def download_scanned_exams(self, examtillf_id: int, momenttillf_id: int) -> DaisyFile:
+        """The sitting's scanned (ungraded) exams as one PDF, cover pages included.
+
+        Daisy builds this PDF on every request, so it always reflects the
+        current scan.
+        """
+        self._ensure_authenticated()
+        r = self._client.get(
+            f"{self.base_url}{_EXAM_PATH}/skannadeTentor.jspa",
+            params={"examtillfID": examtillf_id, "momenttillfID": momenttillf_id},
+            timeout=300,
+            follow_redirects=True,
+        )
+        return _pdf_file(r, examtillf_id)
+
+    def import_grades(
+        self,
+        examtillf_id: int,
+        momenttillf_id: int,
+        xlsx: bytes,
+        *,
+        filename: str = "grades.xlsx",
+        id_column: GradeIdColumn = "PERSONID",
+        mode: GradeImportMode = "LAGG_TILL",
+        confirm: bool = False,
+    ) -> DaisySubmission:
+        """WRITE: import grades from an Excel sheet into a sitting.
+
+        The sheet's first column holds ``id_column``. Refuses unless
+        ``confirm=True``. Students missing from the sheet are unaffected and
+        already reported grades never change; verify the result in Daisy.
+        """
+        _require_confirm(confirm, "import grades")
+        data = _grade_import_form(examtillf_id, momenttillf_id, id_column, mode)
+        self._ensure_authenticated()
+        r = self._client.post(
+            f"{self.base_url}{_EXAM_PATH}/importeraBetyg.jspa",
+            data=data,
+            files={"file": (filename, xlsx, XLSX_MIME)},
+            timeout=120,
+            follow_redirects=True,
+        )
+        return _submission(r)
+
+    def upload_graded_exams(
+        self,
+        examtillf_id: int,
+        momenttillf_id: int,
+        pdf: bytes,
+        *,
+        filename: str = "graded.pdf",
+        confirm: bool = False,
+    ) -> DaisySubmission:
+        """WRITE: upload the graded exams PDF for a sitting.
+
+        Refuses unless ``confirm=True``; verify the result in Daisy.
+        """
+        _require_confirm(confirm, "upload graded exams")
+        self._ensure_authenticated()
+        r = self._client.post(
+            f"{self.base_url}{_EXAM_PATH}/laddaUppBetygsattaTentor.jspa",
+            data={"examtillfID": str(examtillf_id), "momenttillfID": str(momenttillf_id)},
+            files={"file": (filename, pdf, "application/pdf")},
+            timeout=600,
+            follow_redirects=True,
+        )
+        return _submission(r)
+
 
 class AsyncDaisyClient(BaseAsyncClient):
     """Asynchronous client for Daisy system."""
@@ -1133,3 +1265,87 @@ class AsyncDaisyClient(BaseAsyncClient):
             raise ValueError(f"URL did not return an image (Content-Type: {content_type})")
 
         return response.content
+
+    async def get_exam_sittings(self, momenttillf_id: str | int) -> list[ExamSitting]:
+        """Examination sittings of a course offering, with their iExam course.
+
+        Reads the staff *Examination* tab (requires a staff login with access
+        to the course).
+        """
+        await self._ensure_authenticated()
+        r = await self._client.get(
+            f"{self.base_url}/anstalld/moment/momentNav.jspa",
+            params={"momenttillfID": str(momenttillf_id), "akt": "exa"},
+            timeout=30,
+            follow_redirects=True,
+        )
+        r.raise_for_status()
+        return daisy_parsers.parse_exam_sittings(r.text, int(momenttillf_id))
+
+    async def download_scanned_exams(self, examtillf_id: int, momenttillf_id: int) -> DaisyFile:
+        """The sitting's scanned (ungraded) exams as one PDF, cover pages included.
+
+        Daisy builds this PDF on every request, so it always reflects the
+        current scan.
+        """
+        await self._ensure_authenticated()
+        r = await self._client.get(
+            f"{self.base_url}{_EXAM_PATH}/skannadeTentor.jspa",
+            params={"examtillfID": examtillf_id, "momenttillfID": momenttillf_id},
+            timeout=300,
+            follow_redirects=True,
+        )
+        return _pdf_file(r, examtillf_id)
+
+    async def import_grades(
+        self,
+        examtillf_id: int,
+        momenttillf_id: int,
+        xlsx: bytes,
+        *,
+        filename: str = "grades.xlsx",
+        id_column: GradeIdColumn = "PERSONID",
+        mode: GradeImportMode = "LAGG_TILL",
+        confirm: bool = False,
+    ) -> DaisySubmission:
+        """WRITE: import grades from an Excel sheet into a sitting.
+
+        The sheet's first column holds ``id_column``. Refuses unless
+        ``confirm=True``. Students missing from the sheet are unaffected and
+        already reported grades never change; verify the result in Daisy.
+        """
+        _require_confirm(confirm, "import grades")
+        data = _grade_import_form(examtillf_id, momenttillf_id, id_column, mode)
+        await self._ensure_authenticated()
+        r = await self._client.post(
+            f"{self.base_url}{_EXAM_PATH}/importeraBetyg.jspa",
+            data=data,
+            files={"file": (filename, xlsx, XLSX_MIME)},
+            timeout=120,
+            follow_redirects=True,
+        )
+        return _submission(r)
+
+    async def upload_graded_exams(
+        self,
+        examtillf_id: int,
+        momenttillf_id: int,
+        pdf: bytes,
+        *,
+        filename: str = "graded.pdf",
+        confirm: bool = False,
+    ) -> DaisySubmission:
+        """WRITE: upload the graded exams PDF for a sitting.
+
+        Refuses unless ``confirm=True``; verify the result in Daisy.
+        """
+        _require_confirm(confirm, "upload graded exams")
+        await self._ensure_authenticated()
+        r = await self._client.post(
+            f"{self.base_url}{_EXAM_PATH}/laddaUppBetygsattaTentor.jspa",
+            data={"examtillfID": str(examtillf_id), "momenttillfID": str(momenttillf_id)},
+            files={"file": (filename, pdf, "application/pdf")},
+            timeout=600,
+            follow_redirects=True,
+        )
+        return _submission(r)
