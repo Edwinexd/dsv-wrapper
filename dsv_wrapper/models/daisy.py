@@ -834,9 +834,10 @@ class DaisyFile(BaseModel):
 
 
 class DaisySubmission(BaseModel):
-    """Outcome of a write submitted to Daisy: the HTTP status and final URL of
-    Daisy's response page. Daisy reports success in that page, so callers should
-    verify the effect in Daisy."""
+    """Outcome of a write Daisy confirmed: the HTTP status and final URL of
+    Daisy's reply page, and the result message it showed (for a grade import
+    e.g. ``Antal nya betyg: 103``)."""
 
     status_code: int
     url: str
+    message: str

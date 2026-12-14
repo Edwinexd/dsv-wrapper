@@ -11,7 +11,7 @@ import pytest
 
 from dsv_wrapper import AsyncIExamClient, IExamClient
 from dsv_wrapper.daisy import AsyncDaisyClient, DaisyClient
-from dsv_wrapper.exceptions import ParseError
+from dsv_wrapper.exceptions import DaisySubmissionError, ParseError
 from dsv_wrapper.parsers.daisy import parse_exam_sittings
 from dsv_wrapper.parsers.iexam import parse_course_quizzes, parse_report_download_params
 
@@ -236,16 +236,33 @@ def test_daisy_import_grades_validates_before_sending():
         client.import_grades(24481, 7689, XLSX, id_column="NAME", confirm=True)  # type: ignore[arg-type]
 
 
-def test_daisy_import_grades_request_shape():
-    seen: list[httpx.Request] = []
+CONFIRMED = '<html><ul class="actionMessage"><li><span>Antal nya betyg: 103</span></li></ul></html>'
+REFUSED = (
+    "<html><h1>Otillåtet anrop</h1><p>URL:en du har gått till får inte anropas på detta sätt."
+    " Den får endast anropas inifrån Daisy.</p></html>"
+)
+
+
+def _daisy_handler(seen: list[httpx.Request], reply: str = CONFIRMED):
+    """Serves the form pages on GET and ``reply`` on POST, like Daisy (200 either way)."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, text="<html>ok</html>")
+        if request.method == "GET":
+            return httpx.Response(200, text="<html><form></form></html>")
+        return httpx.Response(200, text=reply)
 
-    client = _sync(DaisyClient(**DUMMY), handler)
+    return handler
+
+
+def test_daisy_import_grades_request_shape():
+    seen: list[httpx.Request] = []
+    client = _sync(DaisyClient(**DUMMY), _daisy_handler(seen))
     res = client.import_grades(24481, 7689, XLSX, mode="ERSATT", confirm=True)
-    (req,) = seen
+    form, req = seen
+    assert form.method == "GET" and form.url.path.endswith("/importeraBetygForm.jspa")
+    assert form.url.params["examtillfID"] == "24481"
+    assert req.headers["referer"] == str(form.url)
     body = req.read().decode("latin-1")
     assert req.method == "POST" and req.url.path == "/anstalld/moment/exam/importeraBetyg.jspa"
     assert req.headers["content-type"].startswith("multipart/form-data")
@@ -257,19 +274,27 @@ def test_daisy_import_grades_request_shape():
     ):
         assert f'name="{name}"\r\n\r\n{value}\r\n' in body
     assert 'name="file"; filename="grades.xlsx"' in body
-    assert res.status_code == 200
+    assert res.status_code == 200 and res.message == "Antal nya betyg: 103"
+
+
+@pytest.mark.parametrize(
+    "reply", [REFUSED, "<html>ok</html>", '<ul class="actionError"><li>Felaktig fil</li></ul>']
+)
+def test_daisy_writes_fail_unless_daisy_confirms(reply):
+    client = _sync(DaisyClient(**DUMMY), _daisy_handler([], reply))
+    with pytest.raises(DaisySubmissionError):
+        client.import_grades(24481, 7689, XLSX, confirm=True)
+    with pytest.raises(DaisySubmissionError):
+        client.upload_graded_exams(24481, 7689, b"%PDF", confirm=True)
 
 
 def test_daisy_upload_graded_exams_request_shape():
     seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, text="<html>ok</html>")
-
-    client = _sync(DaisyClient(**DUMMY), handler)
+    client = _sync(DaisyClient(**DUMMY), _daisy_handler(seen))
     client.upload_graded_exams(24481, 7689, b"%PDF", filename="r.pdf", confirm=True)
-    (req,) = seen
+    form, req = seen
+    assert form.url.path.endswith("/laddaUppBetygsattaTentorForm.jspa")
+    assert req.headers["referer"] == str(form.url)
     body = req.read().decode("latin-1")
     assert req.url.path == "/anstalld/moment/exam/laddaUppBetygsattaTentor.jspa"
     assert 'name="file"; filename="r.pdf"' in body and 'name="examtillfID"' in body
@@ -282,3 +307,22 @@ async def test_async_daisy_writes_refuse_without_confirm():
         await client.import_grades(24481, 7689, XLSX)
     with pytest.raises(ValueError, match="confirm=True"):
         await client.upload_graded_exams(24481, 7689, b"%PDF")
+
+
+@pytest.mark.asyncio
+async def test_async_daisy_import_grades_posts_from_form_and_reads_reply():
+    seen: list[httpx.Request] = []
+    client = _async(AsyncDaisyClient(**DUMMY), _daisy_handler(seen))
+    res = await client.import_grades(24481, 7689, XLSX, confirm=True)
+    form, req = seen
+    assert req.headers["referer"] == str(form.url) and res.message == "Antal nya betyg: 103"
+    client = _async(AsyncDaisyClient(**DUMMY), _daisy_handler([], REFUSED))
+    with pytest.raises(DaisySubmissionError, match="Otillåtet anrop"):
+        await client.upload_graded_exams(24481, 7689, b"%PDF", confirm=True)
+
+
+def test_daisy_import_of_grades_already_in_place_is_not_a_failure():
+    reply = '<ul class="actionError"><li>Antal betyg som inte behövde importeras: 103</li></ul>'
+    client = _sync(DaisyClient(**DUMMY), _daisy_handler([], reply))
+    res = client.import_grades(24481, 7689, XLSX, confirm=True)
+    assert res.message == "Antal betyg som inte behövde importeras: 103"

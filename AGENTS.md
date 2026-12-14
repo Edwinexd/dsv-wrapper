@@ -210,8 +210,19 @@
   ERSATT_OCH_TOM; already reported grades never change) and
   `upload_graded_exams` (`POST laddaUppBetygsattaTentor.jspa`: `file`,
   `examtillfID`, `momenttillfID`). Both raise `ValueError` before any request
-  unless `confirm=True`. **Never call them in tests or exploration**; they are
-  covered only by `tests/test_exam_transfer.py` against `httpx.MockTransport`.
+  unless `confirm=True`. Daisy accepts these POSTs only "from within Daisy":
+  each first GETs its form page (`importeraBetygForm.jspa`,
+  `laddaUppBetygsattaTentorForm.jspa`) and posts with that page as `Referer`.
+  Without it Daisy answers **HTTP 200** with an "Otillåtet anrop" page and does
+  nothing. Daisy always answers 200, so `_submission` decides from the reply
+  page (`parse_submission_reply`): `actionError`/refusal raises
+  `DaisySubmissionError`, and so does a reply without an `actionMessage`.
+  Daisy lists "Antal betyg som inte behövde importeras: N" (grades already in
+  place) among its errors; that is returned as a message, not raised.
+  `DaisySubmission.message` carries the confirmation (e.g.
+  `Antal nya betyg: 103`). **Never call them in tests or exploration**; they
+  are covered only by `tests/test_exam_transfer.py` against
+  `httpx.MockTransport`.
 - Async Daisy clients use `follow_redirects=False`; the new GETs pass
   `follow_redirects=True` per request.
 

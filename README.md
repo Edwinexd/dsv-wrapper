@@ -346,7 +346,8 @@ with IExamClient() as iexam:  # read-only: GET requests only
 `DaisyClient.import_grades(...)` (Excel import: `id_column`, `mode`
 `LAGG_TILL`/`ERSATT`/`ERSATT_OCH_TOM`) and `upload_graded_exams(...)` change
 official records. Both raise `ValueError` without sending anything unless called
-with `confirm=True`; verify the result in Daisy afterwards.
+with `confirm=True`, and raise `DaisySubmissionError` unless Daisy's reply page
+confirms the write (Daisy answers HTTP 200 even when it refuses one).
 
 ### Service Types
 

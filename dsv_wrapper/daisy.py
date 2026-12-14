@@ -12,6 +12,7 @@ from .auth.cache_backend import CacheBackend
 from .base import BaseAsyncClient, BaseClient
 from .exceptions import (
     BookingError,
+    DaisySubmissionError,
     NetworkError,
     ParseError,
     RoomNotAvailableError,
@@ -129,9 +130,34 @@ def _pdf_file(response: httpx.Response, examtillf_id: int) -> DaisyFile:
     return DaisyFile(filename=name, content=response.content)
 
 
+def _form_url(base_url: str, form: str, examtillf_id: int, momenttillf_id: int) -> str:
+    return (
+        f"{base_url}{_EXAM_PATH}/{form}.jspa"
+        f"?examtillfID={examtillf_id}&momenttillfID={momenttillf_id}"
+    )
+
+
+def _referer_headers(base_url: str, form_response: httpx.Response) -> dict[str, str]:
+    """Daisy accepts a write only "from within Daisy": posted from the page
+    holding its form. Without this it answers 200 with "Otillåtet anrop" and
+    does nothing."""
+    form_response.raise_for_status()
+    return {"Referer": str(form_response.url), "Origin": base_url}
+
+
 def _submission(response: httpx.Response) -> DaisySubmission:
+    """Daisy's verdict on a write, read from its reply page (always HTTP 200)."""
     response.raise_for_status()
-    return DaisySubmission(status_code=response.status_code, url=str(response.url))
+    messages, errors = daisy_parsers.parse_submission_reply(response.text)
+    if errors:
+        raise DaisySubmissionError("; ".join(errors))
+    if not messages:
+        raise DaisySubmissionError(
+            "Daisy did not confirm the submission (no result message on its reply page)"
+        )
+    return DaisySubmission(
+        status_code=response.status_code, url=str(response.url), message="; ".join(messages)
+    )
 
 
 class DaisyClient(BaseClient):
@@ -744,13 +770,20 @@ class DaisyClient(BaseClient):
 
         The sheet's first column holds ``id_column``. Refuses unless
         ``confirm=True``. Students missing from the sheet are unaffected and
-        already reported grades never change; verify the result in Daisy.
+        already reported grades never change. Raises ``DaisySubmissionError``
+        unless Daisy's reply confirms the import.
         """
         _require_confirm(confirm, "import grades")
         data = _grade_import_form(examtillf_id, momenttillf_id, id_column, mode)
         self._ensure_authenticated()
+        form = self._client.get(
+            _form_url(self.base_url, "importeraBetygForm", examtillf_id, momenttillf_id),
+            timeout=30,
+            follow_redirects=True,
+        )
         r = self._client.post(
             f"{self.base_url}{_EXAM_PATH}/importeraBetyg.jspa",
+            headers=_referer_headers(self.base_url, form),
             data=data,
             files={"file": (filename, xlsx, XLSX_MIME)},
             timeout=120,
@@ -769,12 +802,19 @@ class DaisyClient(BaseClient):
     ) -> DaisySubmission:
         """WRITE: upload the graded exams PDF for a sitting.
 
-        Refuses unless ``confirm=True``; verify the result in Daisy.
+        Refuses unless ``confirm=True``. Raises ``DaisySubmissionError`` unless
+        Daisy's reply confirms the upload.
         """
         _require_confirm(confirm, "upload graded exams")
         self._ensure_authenticated()
+        form = self._client.get(
+            _form_url(self.base_url, "laddaUppBetygsattaTentorForm", examtillf_id, momenttillf_id),
+            timeout=30,
+            follow_redirects=True,
+        )
         r = self._client.post(
             f"{self.base_url}{_EXAM_PATH}/laddaUppBetygsattaTentor.jspa",
+            headers=_referer_headers(self.base_url, form),
             data={"examtillfID": str(examtillf_id), "momenttillfID": str(momenttillf_id)},
             files={"file": (filename, pdf, "application/pdf")},
             timeout=600,
@@ -1312,13 +1352,20 @@ class AsyncDaisyClient(BaseAsyncClient):
 
         The sheet's first column holds ``id_column``. Refuses unless
         ``confirm=True``. Students missing from the sheet are unaffected and
-        already reported grades never change; verify the result in Daisy.
+        already reported grades never change. Raises ``DaisySubmissionError``
+        unless Daisy's reply confirms the import.
         """
         _require_confirm(confirm, "import grades")
         data = _grade_import_form(examtillf_id, momenttillf_id, id_column, mode)
         await self._ensure_authenticated()
+        form = await self._client.get(
+            _form_url(self.base_url, "importeraBetygForm", examtillf_id, momenttillf_id),
+            timeout=30,
+            follow_redirects=True,
+        )
         r = await self._client.post(
             f"{self.base_url}{_EXAM_PATH}/importeraBetyg.jspa",
+            headers=_referer_headers(self.base_url, form),
             data=data,
             files={"file": (filename, xlsx, XLSX_MIME)},
             timeout=120,
@@ -1337,12 +1384,19 @@ class AsyncDaisyClient(BaseAsyncClient):
     ) -> DaisySubmission:
         """WRITE: upload the graded exams PDF for a sitting.
 
-        Refuses unless ``confirm=True``; verify the result in Daisy.
+        Refuses unless ``confirm=True``. Raises ``DaisySubmissionError`` unless
+        Daisy's reply confirms the upload.
         """
         _require_confirm(confirm, "upload graded exams")
         await self._ensure_authenticated()
+        form = await self._client.get(
+            _form_url(self.base_url, "laddaUppBetygsattaTentorForm", examtillf_id, momenttillf_id),
+            timeout=30,
+            follow_redirects=True,
+        )
         r = await self._client.post(
             f"{self.base_url}{_EXAM_PATH}/laddaUppBetygsattaTentor.jspa",
+            headers=_referer_headers(self.base_url, form),
             data={"examtillfID": str(examtillf_id), "momenttillfID": str(momenttillf_id)},
             files={"file": (filename, pdf, "application/pdf")},
             timeout=600,

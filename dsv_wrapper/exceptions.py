@@ -43,6 +43,16 @@ class ParseError(DSVWrapperError):
     pass
 
 
+class DaisySubmissionError(DSVWrapperError):
+    """Raised when Daisy refuses a write or its reply does not confirm it.
+
+    Daisy answers a refused or failed submission with an ordinary HTTP 200
+    page, so the reply page is what decides, never the status code.
+    """
+
+    pass
+
+
 class PresentationNotReadyError(ParseError):
     """Raised when a Play presentation isn't ready for downstream consumption.
 

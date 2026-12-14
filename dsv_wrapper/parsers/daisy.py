@@ -28,6 +28,38 @@ from ..utils import extract_text, parse_html, parse_time
 logger = logging.getLogger(__name__)
 
 
+# Daisy's page for a POST it only accepts from its own forms (no Referer).
+_REFUSED_CALL = re.compile(r"Otillåtet anrop|får endast anropas inifrån Daisy", re.I)
+_UNCHANGED = re.compile(r"inte behövde importeras", re.I)
+
+
+def parse_submission_reply(html: str) -> tuple[list[str], list[str]]:
+    """Result messages and errors on the page Daisy answers a write with.
+
+    Daisy (Struts) shows outcomes as ``actionMessage``/``actionError`` lists,
+    always with HTTP 200; a call it refuses outright gets an "Otillåtet anrop"
+    page instead.
+    """
+    soup = parse_html(html)
+
+    def texts(selector: str) -> list[str]:
+        out: list[str] = []
+        for el in soup.select(selector):
+            items = el.find_all("li") or [el]
+            out.extend(t for t in (_collapse_ws(i.get_text(" ")) for i in items) if t)
+        return list(dict.fromkeys(out))
+
+    errors = texts(".actionError, .errorMessage, .fieldError")
+    # Daisy lists grades it skipped as already in place among its errors; that
+    # is an outcome, not a failure (e.g. re-sending the same sheet).
+    notes = [e for e in errors if _UNCHANGED.search(e)]
+    errors = [e for e in errors if e not in notes]
+    m = _REFUSED_CALL.search(_collapse_ws(soup.get_text(" ")))
+    if m:
+        errors.append(f"Daisy refused the call ({m.group(0)}): it accepts it only from its form")
+    return texts(".actionMessage") + notes, errors
+
+
 def parse_schedule(html: str) -> Schedule:
     """Parse schedule HTML into Schedule object.
 
